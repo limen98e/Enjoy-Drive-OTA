@@ -42,7 +42,8 @@ jobs:
           tools="$ANDROID_HOME/build-tools"
           tool="$(find "$tools" -name apksigner | sort -V | tail -1)"
           test -x "$tool"
-          "$tool" verify --print-certs "$RUNNER_TEMP/$ASSET" > "$RUNNER_TEMP/cert.txt"
+          "$tool" verify --print-certs "$RUNNER_TEMP/$ASSET" > "$RUNNER_TEMP/cert.txt" 2>&1
+          cat "$RUNNER_TEMP/cert.txt"
           "$(dirname "$tool")/aapt" dump badging "$RUNNER_TEMP/$ASSET" > "$RUNNER_TEMP/badging.txt"
       - name: Generate signed metadata
         env:
@@ -64,7 +65,67 @@ jobs:
           tmp=pathlib.Path(os.environ['RUNNER_TEMP'])
           current=json.loads(pathlib.Path('beta/update.json').read_text())
           old=json.loads(base64.b64decode(current['payload']))
-          cert=re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)',(tmp/'cert.txt').read_text()).group(1).lower()
+          cert_text=(tmp/'cert.txt').read_text()
+          matches=re.findall(r'(?im)^\s*Signer\s*#?\s*1\b[^\n]*?SHA\s*-?\s*256[^\n:]*:\s*([0-9a-f:]{64,95})\s*
+          assert cert==old['apkCertSha256'], 'APK certificate mismatch'
+          line=(tmp/'badging.txt').read_text().splitlines()[0]
+          name,code,version=re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",line).groups()
+          assert name=='app.enjoy.alice'
+          assert int(code)>old['versionCode'] or (os.environ['DRY_RUN']=='true' and int(code)==old['versionCode']), 'Version must increase'
+          assert 'v'+version==os.environ['TAG']
+          apk=tmp/os.environ['ASSET']
+          payload=dict(schema=1,channel='beta',packageName=name,versionCode=int(code),versionName=version,apkUrl='https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/releases/download/'+os.environ['TAG']+'/'+os.environ['ASSET'],sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),sizeBytes=apk.stat().st_size,apkCertSha256=cert,changelog=os.environ['CHANGELOG'])
+          raw=json.dumps(payload,ensure_ascii=False,separators=(',',':'),sort_keys=True).encode()
+          key=os.environ['OTA_KEY_FILE']
+          pub=subprocess.check_output(['openssl','pkey','-in',key,'-pubout'])
+          (tmp/'ota-public-derived.pem').write_bytes(pub)
+          (tmp/'old.sig').write_bytes(base64.b64decode(current['signature']))
+          subprocess.run(['openssl','dgst','-sha256','-verify',str(tmp/'ota-public-derived.pem'),'-signature',str(tmp/'old.sig')],input=base64.b64decode(current['payload']),check=True)
+          sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key],input=raw)
+          pathlib.Path('beta/update.json').write_text(json.dumps(dict(signature=base64.b64encode(sig).decode(),payload=base64.b64encode(raw).decode()),separators=(',',':'))+'\n')
+          PY
+      - name: Publish beta metadata
+        if: ${{ !inputs.dry_run }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add beta/update.json
+          git commit -m "Publish beta OTA"
+          git push origin HEAD:main
+,cert_text)
+          if not matches:
+              matches=re.findall(r'(?im)^\s*[^\n]*?certificate[^\n]*?SHA\s*-?\s*256[^\n:]*:\s*([0-9a-f:]{64,95})\s*
+          assert cert==old['apkCertSha256'], 'APK certificate mismatch'
+          line=(tmp/'badging.txt').read_text().splitlines()[0]
+          name,code,version=re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",line).groups()
+          assert name=='app.enjoy.alice'
+          assert int(code)>old['versionCode'] or (os.environ['DRY_RUN']=='true' and int(code)==old['versionCode']), 'Version must increase'
+          assert 'v'+version==os.environ['TAG']
+          apk=tmp/os.environ['ASSET']
+          payload=dict(schema=1,channel='beta',packageName=name,versionCode=int(code),versionName=version,apkUrl='https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/releases/download/'+os.environ['TAG']+'/'+os.environ['ASSET'],sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),sizeBytes=apk.stat().st_size,apkCertSha256=cert,changelog=os.environ['CHANGELOG'])
+          raw=json.dumps(payload,ensure_ascii=False,separators=(',',':'),sort_keys=True).encode()
+          key=os.environ['OTA_KEY_FILE']
+          pub=subprocess.check_output(['openssl','pkey','-in',key,'-pubout'])
+          (tmp/'ota-public-derived.pem').write_bytes(pub)
+          (tmp/'old.sig').write_bytes(base64.b64decode(current['signature']))
+          subprocess.run(['openssl','dgst','-sha256','-verify',str(tmp/'ota-public-derived.pem'),'-signature',str(tmp/'old.sig')],input=base64.b64decode(current['payload']),check=True)
+          sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key],input=raw)
+          pathlib.Path('beta/update.json').write_text(json.dumps(dict(signature=base64.b64encode(sig).decode(),payload=base64.b64encode(raw).decode()),separators=(',',':'))+'\n')
+          PY
+      - name: Publish beta metadata
+        if: ${{ !inputs.dry_run }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add beta/update.json
+          git commit -m "Publish beta OTA"
+          git push origin HEAD:main
+,cert_text)
+          certs={v.replace(':','').lower() for v in matches if len(v.replace(':',''))==64}
+          if len(certs)!=1:
+              print(cert_text)
+              raise SystemExit('Cannot uniquely identify APK signer SHA-256')
+          cert=certs.pop()
           assert cert==old['apkCertSha256'], 'APK certificate mismatch'
           line=(tmp/'badging.txt').read_text().splitlines()[0]
           name,code,version=re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",line).groups()
