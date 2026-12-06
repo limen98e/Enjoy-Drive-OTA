@@ -2,6 +2,10 @@ name: Publish beta OTA
 on:
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: Validate and sign without publishing
+        type: boolean
+        default: true
       tag:
         description: Existing release tag (v1.0.7)
         required: true
@@ -18,6 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: ota-beta
     steps:
@@ -44,6 +49,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           ASSET: ${{ inputs.asset }}
           CHANGELOG: ${{ inputs.changelog }}
+          DRY_RUN: ${{ inputs.dry_run }}
           OTA_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
         run: |
           set -euo pipefail
@@ -63,10 +69,10 @@ jobs:
           line=(tmp/'badging.txt').read_text().splitlines()[0]
           name,code,version=re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",line).groups()
           assert name=='app.enjoy.alice'
-          assert int(code)>old['versionCode'], 'Version must increase'
+          assert int(code)>old['versionCode'] or (os.environ['DRY_RUN']=='true' and int(code)==old['versionCode']), 'Version must increase'
           assert 'v'+version==os.environ['TAG']
           apk=tmp/os.environ['ASSET']
-          payload=dict(schema=1,channel='beta',packageName=name,versionCode=int(code),versionName=version,apkUrl='https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/releases/download/'+os.environ['TAG']+'/'+os.environ['ASSET'],sha2556=hashlib.sha256(apk.read_bytes()).hexdigest(),sizeBytes=apk.stat().st_size,apkCertSha256=cert,changelog=os.environ['CHANGELOG'])
+          payload=dict(schema=1,channel='beta',packageName=name,versionCode=int(code),versionName=version,apkUrl='https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/releases/download/'+os.environ['TAG']+'/'+os.environ['ASSET'],sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),sizeBytes=apk.stat().st_size,apkCertSha256=cert,changelog=os.environ['CHANGELOG'])
           raw=json.dumps(payload,ensure_ascii=False,separators=(',',':'),sort_keys=True).encode()
           key=os.environ['OTA_KEY_FILE']
           pub=subprocess.check_output(['openssl','pkey','-in',key,'-pubout'])
@@ -77,6 +83,7 @@ jobs:
           pathlib.Path('beta/update.json').write_text(json.dumps(dict(signature=base64.b64encode(sig).decode(),payload=base64.b64encode(raw).decode()),separators=(',',':'))+'\n')
           PY
       - name: Publish beta metadata
+        if: ${{ !inputs.dry_run }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
