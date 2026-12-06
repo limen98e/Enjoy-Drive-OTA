@@ -52,6 +52,7 @@ jobs:
           CHANGELOG: ${{ inputs.changelog }}
           DRY_RUN: ${{ inputs.dry_run }}
           OTA_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
+          OTA_KEY_PASSWORD: ${{ secrets.OTA_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
@@ -86,11 +87,11 @@ jobs:
           payload=dict(schema=1,channel='beta',packageName=name,versionCode=int(code),versionName=version,apkUrl='https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/releases/download/'+os.environ['TAG']+'/'+os.environ['ASSET'],sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),sizeBytes=apk.stat().st_size,apkCertSha256=cert,changelog=os.environ['CHANGELOG'])
           raw=json.dumps(payload,ensure_ascii=False,separators=(',',':'),sort_keys=True).encode()
           key=os.environ['OTA_KEY_FILE']
-          pub=subprocess.check_output(['openssl','pkey','-in',key,'-pubout'])
+          pub=subprocess.check_output(['openssl','pkey','-in',key,'-passin','env:OTA_KEY_PASSWORD','-pubout'])
           (tmp/'ota-public-derived.pem').write_bytes(pub)
           (tmp/'old.sig').write_bytes(base64.b64decode(current['signature']))
           subprocess.run(['openssl','dgst','-sha256','-verify',str(tmp/'ota-public-derived.pem'),'-signature',str(tmp/'old.sig')],input=base64.b64decode(current['payload']),check=True)
-          sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key],input=raw)
+          sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key,'-passin','env:OTA_KEY_PASSWORD'],input=raw)
           pathlib.Path('beta/update.json').write_text(json.dumps(dict(signature=base64.b64encode(sig).decode(),payload=base64.b64encode(raw).decode()),separators=(',',':'))+'\n')
           PY
       - name: Publish beta metadata
