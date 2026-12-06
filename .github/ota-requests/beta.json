@@ -1,7 +1,7 @@
 {
   "channel": "beta",
   "dry_run": false,
-  "tag": "v1.0.8",
-  "asset": "Enjoy-Drive-1.0.8-OBD-Body.apk",
-  "changelog": "OBD & Body: выбор Wi-Fi или Bluetooth OBD в карточке бортового компьютера, список сопряжённых устройств, сохранение адаптера, опрос Bluetooth Classic SPP, покадровая индикация задних дверей. Бета-тестирование."
+  "tag": "v1.0.9",
+  "asset": "Enjoy-Drive-1.0.9-Smart-Setup.apk",
+  "changelog": "Smart Setup: мастер первичной настройки, центр разрешений, автоматическая проверка доступов и переходы в настройки Android, проверка службы специальных возможностей для Live Map. Бета-тестирование."
 }
