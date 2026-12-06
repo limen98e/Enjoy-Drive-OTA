@@ -1,5 +1,9 @@
 name: Publish beta OTA
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/ota-requests/beta.json'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -28,12 +32,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
+      - name: Read and validate publication request
+        id: request
+        env:
+          REQUEST_TAG: ${{ inputs.tag }}
+          REQUEST_ASSET: ${{ inputs.asset }}
+          REQUEST_CHANGELOG: ${{ inputs.changelog }}
+          REQUEST_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, pathlib, uuid
+          if os.environ['GITHUB_EVENT_NAME']=='push':
+              req=json.loads(pathlib.Path('.github/ota-requests/beta.json').read_text())
+              assert req.get('channel')=='beta'
+              assert type(req.get('dry_run')) is bool
+              tag,asset,notes,dry=req['tag'],req['asset'],req['changelog'],req['dry_run']
+          else:
+              tag,asset,notes,dry=os.environ['REQUEST_TAG'],os.environ['REQUEST_ASSET'],os.environ['REQUEST_CHANGELOG'],os.environ['REQUEST_DRY_RUN']=='true'
+          assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag)
+          assert re.fullmatch(r'Enjoy-Drive-[a-zA-Z0-9._-]+\.apk',asset)
+          assert isinstance(notes,str) and 0<len(notes)<=12000
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              for k,v in dict(TAG=tag,ASSET=asset,CHANGELOG=notes,DRY_RUN=str(dry).lower()).items():
+                  marker='OTA_'+uuid.uuid4().hex
+                  f.write(f'{k}<<{marker}\n{v}\n{marker}\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write('dry_run='+str(dry).lower()+'\n')
+          print('Validated beta publication request:', tag, 'dry_run=', dry)
+          PY
       - name: Download and validate APK
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          ASSET: ${{ inputs.asset }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -47,10 +78,6 @@ jobs:
           "$(dirname "$tool")/aapt" dump badging "$RUNNER_TEMP/$ASSET" > "$RUNNER_TEMP/badging.txt"
       - name: Generate signed metadata
         env:
-          TAG: ${{ inputs.tag }}
-          ASSET: ${{ inputs.asset }}
-          CHANGELOG: ${{ inputs.changelog }}
-          DRY_RUN: ${{ inputs.dry_run }}
           OTA_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
           OTA_KEY_PASSWORD: ${{ secrets.OTA_KEY_PASSWORD }}
         run: |
@@ -95,7 +122,7 @@ jobs:
           pathlib.Path('beta/update.json').write_text(json.dumps(dict(signature=base64.b64encode(sig).decode(),payload=base64.b64encode(raw).decode()),separators=(',',':'))+'\n')
           PY
       - name: Publish beta metadata
-        if: ${{ !inputs.dry_run }}
+        if: ${{ steps.request.outputs.dry_run == 'false' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
