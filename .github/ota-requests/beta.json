@@ -1,0 +1,7 @@
+{
+  "channel": "beta",
+  "dry_run": true,
+  "tag": "v1.0.6",
+  "asset": "Enjoy-Drive-1.0.6-Audio-Control.apk",
+  "changelog": "Проверка автоматического запуска OTA из GitHub."
+}
