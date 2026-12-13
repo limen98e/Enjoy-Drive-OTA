@@ -1,0 +1,7 @@
+{
+  "channel": "stable",
+  "dry_run": false,
+  "tag": "v1.0.48",
+  "asset": "Enjoy-Drive-1.0.48-Network-Diagnostics-Test.apk",
+  "changelog": "Enjoy Drive 1.0.48 Stable (Build 209). Стабилизация Live Map и холодного запуска навигатора, Watchdog, постоянный опрос Bluetooth и Wi-Fi OBD, улучшенное сопряжение, диагностика Ethernet и Wi-Fi. Совместимость Wi-Fi OBD и интернета подтверждена испытаниями. Известное ограничение: Bluetooth OBD при активном HFP может не подключаться; используйте Wi-Fi OBD для одновременной работы со звонками."
+}
