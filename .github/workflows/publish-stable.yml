@@ -1,0 +1,142 @@
+name: Publish stable OTA
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/ota-requests/stable.json'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate and sign without publishing
+        type: boolean
+        default: true
+      tag:
+        description: Existing release tag (v1.0.7)
+        required: true
+      asset:
+        description: Exact APK asset filename
+        required: true
+      changelog:
+        description: Release notes
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: enjoy-stable-ota
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: ota-beta
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Read and validate publication request
+        id: request
+        env:
+          REQUEST_TAG: ${{ inputs.tag }}
+          REQUEST_ASSET: ${{ inputs.asset }}
+          REQUEST_CHANGELOG: ${{ inputs.changelog }}
+          REQUEST_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, pathlib, uuid
+          if os.environ['GITHUB_EVENT_NAME']=='push':
+              req=json.loads(pathlib.Path('.github/ota-requests/stable.json').read_text())
+              assert req.get('channel')=='stable'
+              assert type(req.get('dry_run')) is bool
+              tag,asset,notes,dry=req['tag'],req['asset'],req['changelog'],req['dry_run']
+          else:
+              tag,asset,notes,dry=os.environ['REQUEST_TAG'],os.environ['REQUEST_ASSET'],os.environ['REQUEST_CHANGELOG'],os.environ['REQUEST_DRY_RUN']=='true'
+          assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag)
+          assert re.fullmatch(r'Enjoy-Drive-[a-zA-Z0-9._-]+\.apk',asset)
+          assert isinstance(notes,str) and 0<len(notes)<=12000
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              for k,v in dict(TAG=tag,ASSET=asset,CHANGELOG=notes,DRY_RUN=str(dry).lower()).items():
+                  marker='OTA_'+uuid.uuid4().hex
+                  f.write(f'{k}<<{marker}\n{v}\n{marker}\n')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write('dry_run='+str(dry).lower()+'\n')
+          print('Validated stable publication request:', tag, 'dry_run=', dry)
+          PY
+      - name: Download and validate APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$ASSET" =~ ^Enjoy-Drive-[a-zA-Z0-9._-]+\.apk$ ]]
+          gh release download "$TAG" --pattern "$ASSET" --dir "$RUNNER_TEMP"
+          tools="$ANDROID_HOME/build-tools"
+          tool="$(find "$tools" -name apksigner | sort -V | tail -1)"
+          test -x "$tool"
+          "$tool" verify --print-certs "$RUNNER_TEMP/$ASSET" > "$RUNNER_TEMP/cert.txt" 2>&1
+          cat "$RUNNER_TEMP/cert.txt"
+          "$(dirname "$tool")/aapt" dump badging "$RUNNER_TEMP/$ASSET" > "$RUNNER_TEMP/badging.txt"
+      - name: Generate signed metadata
+        env:
+          OTA_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
+          OTA_KEY_PASSWORD: ${{ secrets.OTA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$OTA_KEY"
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$OTA_KEY" > "$key"
+          export OTA_KEY_FILE="$key"
+          python3 - <<'PY'
+          import os, json, base64, hashlib, re, subprocess, pathlib
+          tmp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          current=json.loads(pathlib.Path('beta/update.json').read_text())
+          old=json.loads(base64.b64decode(current['payload']))
+          cert_text=(tmp/'cert.txt').read_text()
+          matches=[]
+          for line in cert_text.splitlines():
+              if 'certificate' in line.lower() and re.search(r'SHA\s*-?\s*256',line,re.I):
+                  value=line.rsplit(': ',1)[-1].strip().replace(':','').lower()
+                  if re.fullmatch(r'[0-9a-f]{64}',value):
+                      matches.append(value)
+          certs=set(matches)
+          if len(certs)!=1:
+              raise SystemExit('Cannot uniquely identify APK signer SHA-256')
+          cert=certs.pop()
+          assert cert==old['apkCertSha256'], 'APK certificate mismatch'
+          line=(tmp/'badging.txt').read_text().splitlines()[0]
+          name,code,version=re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",line).groups()
+          assert name=='app.enjoy.alice'
+          assert old['channel']=='beta' and old['packageName']==name, 'Invalid trust anchor'
+          assert 'v'+version==os.environ['TAG']
+          assert version=='1.0.48' and int(code)==209, 'Only approved stable 1.0.48 may be published'
+          apk=tmp/os.environ['ASSET']
+          assert apk.stat().st_size==22060588, 'Approved APK size mismatch'
+          assert hashlib.sha256(apk.read_bytes()).hexdigest()=='7a9dc40f1fc85ec40f0cbdae0d5b21bf647643a52f4223474b28a588f817a0a3', 'Approved APK SHA-256 mismatch'
+          payload=dict(schema=1,channel='stable',packageName=name,versionCode=int(code),versionName=version,apkUrl='https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/releases/download/'+os.environ['TAG']+'/'+os.environ['ASSET'],sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),sizeBytes=apk.stat().st_size,apkCertSha256=cert,changelog=os.environ['CHANGELOG'])
+          raw=json.dumps(payload,ensure_ascii=False,separators=(',',':'),sort_keys=True).encode()
+          key=os.environ['OTA_KEY_FILE']
+          pub=subprocess.check_output(['openssl','pkey','-in',key,'-passin','env:OTA_KEY_PASSWORD','-pubout'])
+          (tmp/'ota-public-derived.pem').write_bytes(pub)
+          (tmp/'old.sig').write_bytes(base64.b64decode(current['signature']))
+          subprocess.run(['openssl','dgst','-sha256','-verify',str(tmp/'ota-public-derived.pem'),'-signature',str(tmp/'old.sig')],input=base64.b64decode(current['payload']),check=True)
+          stable=json.loads(pathlib.Path('stable/update.json').read_text())
+          if stable:
+              (tmp/'stable-old.sig').write_bytes(base64.b64decode(stable['signature']))
+              stable_raw=base64.b64decode(stable['payload'])
+              subprocess.run(['openssl','dgst','-sha256','-verify',str(tmp/'ota-public-derived.pem'),'-signature',str(tmp/'stable-old.sig')],input=stable_raw,check=True)
+              previous=json.loads(stable_raw)
+              assert previous['channel']=='stable' and previous['packageName']==name and previous['apkCertSha256']==cert
+              assert int(code)>previous['versionCode'] or (os.environ['DRY_RUN']=='true' and int(code)==previous['versionCode']), 'Stable version must increase'
+          sig=subprocess.check_output(['openssl','dgst','-sha256','-sign',key,'-passin','env:OTA_KEY_PASSWORD'],input=raw)
+          pathlib.Path('stable/update.json').write_text(json.dumps(dict(signature=base64.b64encode(sig).decode(),payload=base64.b64encode(raw).decode()),separators=(',',':'))+'\n')
+          PY
+      - name: Publish stable metadata
+        if: ${{ steps.request.outputs.dry_run == 'false' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add stable/update.json
+          git commit -m "Publish stable OTA"
+          git push origin HEAD:main
