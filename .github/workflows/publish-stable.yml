@@ -110,10 +110,10 @@ jobs:
           assert name=='app.enjoy.alice'
           assert old['channel']=='beta' and old['packageName']==name, 'Invalid trust anchor'
           assert 'v'+version==os.environ['TAG']
-          assert version=='1.0.48' and int(code)==209, 'Only approved stable 1.0.48 may be published'
+          assert version=='1.0.101' and int(code)==262, 'Only approved stable 1.0.101 may be published'
           apk=tmp/os.environ['ASSET']
-          assert apk.stat().st_size==22060588, 'Approved APK size mismatch'
-          assert hashlib.sha256(apk.read_bytes()).hexdigest()=='7a9dc40f1fc85ec40f0cbdae0d5b21bf647643a52f4223474b28a588f817a0a3', 'Approved APK SHA-256 mismatch'
+          assert apk.stat().st_size==29302238, 'Approved APK size mismatch'
+          assert hashlib.sha256(apk.read_bytes()).hexdigest()=='1ed955b64ebeef6e4361685867b4b1f511710bb557d7d5bd035af9a6b30ddedf', 'Approved APK SHA-256 mismatch'
           payload=dict(schema=1,channel='stable',packageName=name,versionCode=int(code),versionName=version,apkUrl='https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/releases/download/'+os.environ['TAG']+'/'+os.environ['ASSET'],sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),sizeBytes=apk.stat().st_size,apkCertSha256=cert,changelog=os.environ['CHANGELOG'])
           raw=json.dumps(payload,ensure_ascii=False,separators=(',',':'),sort_keys=True).encode()
           key=os.environ['OTA_KEY_FILE']
